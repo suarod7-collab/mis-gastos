@@ -36,6 +36,12 @@
       </div>
     </header>
 
+    <button class="due-pill" id="due-pill" hidden>
+      <span class="due-dot" aria-hidden="true"></span>
+      <span class="mask"><span class="mask-in" id="due-txt"></span></span>
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+
     <div class="seg" role="tablist" id="type-seg">
       <button role="tab" class="seg-btn is-on" data-type="gasto" aria-selected="true">Gasto</button>
       <button role="tab" class="seg-btn" data-type="ingreso" aria-selected="false">Ingreso</button>
@@ -138,6 +144,10 @@
     </div>
     <p class="help">Un gasto igual o menor al tope se marca como hormiga. Puedes cambiarlo a mano al registrarlo.</p>
 
+    <h2 class="group-title" id="fixed-title">Gastos fijos</h2>
+    <div class="group" id="fixed-list"></div>
+    <p class="help">Arriendo, servicios, suscripciones… Cada mes aparecen como pendientes en Registrar hasta que los pagues. Las cuotas de tus deudas también aparecen.</p>
+
     <h2 class="group-title">Categorías de gasto</h2>
     <div class="group" id="cats-gasto"></div>
     <h2 class="group-title">Categorías de ingreso</h2>
@@ -155,13 +165,22 @@
       <button class="row action" id="exp-json">Exportar respaldo completo</button>
       <button class="row action" id="imp">Importar respaldo o CSV</button>
       <input type="file" id="imp-file" accept=".json,.csv,application/json,text/csv" hidden>
+      <label class="row"><span>Recordarme respaldar</span>
+        <select id="set-backup">
+          <option value="7">Cada semana</option>
+          <option value="14">Cada 2 semanas</option>
+          <option value="30">Cada mes</option>
+          <option value="0">Nunca</option>
+        </select>
+      </label>
     </div>
-    <p class="help" id="storage-note">Tus datos se guardan solo en este dispositivo. Nada se envía a internet. Si borras la app de la pantalla de inicio, se borran los datos: exporta un respaldo de vez en cuando.</p>
+    <p class="help" id="backup-note"></p>
+    <p class="help" id="storage-note">Tus datos se guardan solo en este dispositivo. Nada se envía a internet. Si borras la app de la pantalla de inicio, se borran los datos. El respaldo completo sirve para recuperarlos con “Importar”.</p>
 
     <div class="group">
       <button class="row action danger" id="wipe">Borrar todos los datos</button>
     </div>
-    <p class="help version">Mis gastos · v3</p>
+    <p class="help version">Mis gastos · v4</p>
   </section>
 
   <nav class="tabs" id="tabs" aria-label="Secciones">
@@ -206,6 +225,16 @@
     <span class="ach-k">Nuevo logro</span>
     <span class="mask"><span class="mask-in ach-t"></span></span>
     <span class="ach-s"></span>
+  </div>
+</div>
+
+<!-- Recordatorio de respaldo -->
+<div class="nudge" id="nudge" role="dialog" aria-labelledby="nudge-t" hidden>
+  <span class="nudge-t" id="nudge-t"><span class="mask"><span class="mask-in">Haz un respaldo</span></span></span>
+  <span class="nudge-s" id="nudge-s"></span>
+  <div class="nudge-actions">
+    <button class="btn ghost" id="nudge-later">Ahora no</button>
+    <button class="btn primary" id="nudge-go">Respaldar</button>
   </div>
 </div>
 

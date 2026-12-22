@@ -12,7 +12,7 @@ const numLocale = () => NUM_FORMATS[db.settings.numfmt] || 'es-CO';
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 const DEFAULTS = {
-  settings: { currency: 'COP', decimals: 2, ant: 15000, budget: 0, numfmt: 'co', achievements: true },
+  settings: { currency: 'COP', decimals: 2, ant: 15000, budget: 0, numfmt: 'co', achievements: true, backupEvery: 14, lastBackup: 0, backupSnooze: '' },
   cats: {
     gasto: ['Comida', 'Café y snacks', 'Transporte', 'Mercado', 'Servicios', 'Arriendo', 'Salud', 'Ocio', 'Compras', 'Otros'],
     ingreso: ['Salario', 'Extra', 'Ventas', 'Otros'],
@@ -21,7 +21,9 @@ const DEFAULTS = {
   debts: [], // {id, dir:'debo'|'medeben', name, total, cuota, day, note, ts}
   payments: [], // {id, debtId, amount, date, txId|null, ts}
   ach: [], // logros: {key, type:'streak'|'ant'|'budget', n?, month?, saved?, under?, date}
+  fixed: [], // gastos fijos: {id, name, amount, cat, day, ts}; el pago del mes es un tx con fixedId
 };
+const BACKUP_STEPS = [0, 7, 14, 30];
 const DEBT_CAT = { debo: 'Pago de deuda', medeben: 'Cobro de deuda' };
 
 /* ---------- Almacenamiento ---------- */
@@ -49,7 +51,13 @@ function normalize(d) {
       .filter(p => p && ids.has(p.debtId) && +p.amount > 0 && /^\d{4}-\d{2}-\d{2}$/.test(p.date))
       .map(p => ({ ...p, amount: +p.amount }));
     if (Array.isArray(d.ach)) out.ach = d.ach.filter(a => a && a.key && a.type);
+    if (Array.isArray(d.fixed)) out.fixed = d.fixed
+      .filter(f => f && f.id && +f.amount > 0)
+      .map(f => ({ ...f, name: String(f.name || 'Gasto fijo'), amount: +f.amount, cat: String(f.cat || 'Otros'), day: Math.min(31, Math.max(0, parseInt(f.day) || 0)) }));
   }
+  out.settings.backupEvery = BACKUP_STEPS.includes(+out.settings.backupEvery) ? +out.settings.backupEvery : 14;
+  out.settings.lastBackup = +out.settings.lastBackup || 0;
+  out.settings.backupSnooze = String(out.settings.backupSnooze || '');
   out.settings.achievements = out.settings.achievements !== false;
   out.settings.decimals = +out.settings.decimals === 0 ? 0 : 2;
   if (!NUM_FORMATS[out.settings.numfmt]) out.settings.numfmt = 'co';
@@ -328,6 +336,7 @@ document.addEventListener('visibilitychange', () => {
     if (Date.now() - lastSeen > 30 * 60 * 1000) dateEl.value = isoDate();
     if (current === 'add') renderHead();
     checkAchievements(600);
+    maybeNudge(1500);
   } else lastSeen = Date.now();
 });
 
@@ -419,6 +428,7 @@ function renderHead(animate = false) {
   box.hidden = n < 2;
   const txt = `${n} días`;
   if (n >= 2 && el.textContent !== txt) reveal(el, txt, 140);
+  renderDue(animate);
 }
 
 /* =========================================================
@@ -744,7 +754,10 @@ function renderSummary() {
   const box = $('#summary');
 
   if (!txs.length) {
-    box.innerHTML = `<p class="empty">Sin movimientos en ${monthLabel(curMonth).toLowerCase()}.</p>`;
+    box.innerHTML = `<p class="empty">Sin movimientos en ${monthLabel(curMonth).toLowerCase()}.</p>${dueSummary(curMonth)}`;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      $$('.fill', box).forEach(f => (f.style.transform = `scaleX(${f.dataset.w})`));
+    }));
     return;
   }
 
@@ -779,6 +792,10 @@ function renderSummary() {
       <div class="kpi-sub">${m.exp > budget ? `Te pasaste por ${money(m.exp - budget)}` : `Te quedan ${money(budget - m.exp)}`}</div>
     </div>` : ''}
 
+    ${projectionCard(curMonth)}
+
+    ${dueSummary(curMonth)}
+
     <h2 class="section-title">Gastos hormiga</h2>
     <div class="ant-box">
       <span class="kpi-label">Total en el mes</span>
@@ -804,6 +821,76 @@ function renderSummary() {
     $$('.fill', box).forEach(f => (f.style.transform = `scaleX(${f.dataset.w})`));
   }));
 }
+
+/* ---------- Proyección de fin de mes ---------- */
+// Lo variable se proyecta al ritmo diario; lo fijo (pagos fijos y cuotas) se suma tal cual,
+// para que pagar el arriendo el día 1 no infle la proyección.
+function projection(m) {
+  if (m !== monthOf(isoDate())) return null;
+  const elapsed = new Date().getDate(), dim = daysInMonth(m);
+  let committed = 0, variable = 0;
+  for (const t of db.tx) {
+    if (t.type !== 'gasto' || monthOf(t.date) !== m) continue;
+    if (t.fixedId || t.debtId) committed += t.amount; else variable += t.amount;
+  }
+  const pending = dueList(m).filter(i => !i.paid).reduce((s, i) => s + i.amount, 0);
+  const total = r2((variable / elapsed) * dim + committed + pending);
+  return { total, spent: variable + committed, pending, elapsed, dim };
+}
+function projectionCard(m) {
+  const p = projection(m);
+  if (!p || !p.spent) return '';
+  const { budget } = db.settings;
+  const scale = Math.max(p.total, budget) || 1;
+  const prev = monthTotals(prevMonth(m)).exp;
+  let line1 = `A este ritmo terminarías el mes gastando ${money(p.total)}.`;
+  let tone = '';
+  if (budget > 0) {
+    if (p.total > budget) { line1 = `A este ritmo te pasarías del presupuesto por ${money(p.total - budget)}.`; tone = ' neg'; }
+    else line1 = `A este ritmo te sobrarían ${money(budget - p.total)} del presupuesto.`;
+  }
+  const notes = [];
+  if (prev > 0) {
+    const diff = Math.round(((p.total - prev) / prev) * 100);
+    const mes = monthLabel(prevMonth(m)).toLowerCase();
+    notes.push(diff === 0 ? `Igual que en ${mes} (${money(prev)}).` : `${Math.abs(diff)}% ${diff > 0 ? 'más' : 'menos'} que en ${mes} (${money(prev)}).`);
+  }
+  if (p.pending > 0) notes.push(`Incluye ${money(p.pending)} de pagos fijos pendientes.`);
+  if (p.elapsed < 5) notes.push('Con pocos días del mes, el cálculo es aproximado.');
+  return `
+    <div class="kpi proj">
+      <span class="kpi-label">Proyección a fin de mes</span>
+      <span class="mask"><span class="mask-in${tone}">${money(p.total)}</span></span>
+      <div class="track proj-track">
+        <div class="fill ghost${tone ? ' over' : ''}" data-w="${p.total / scale}" style="--d:520ms"></div>
+        <div class="fill" data-w="${p.spent / scale}" style="--d:200ms"></div>
+        ${budget > 0 ? `<i class="proj-mark" style="left:calc(${(budget / scale) * 100}% - 1px)"></i>` : ''}
+      </div>
+      <div class="proj-legend">
+        <span><i class="lg"></i>Gastado ${money(p.spent)}</span>
+        <span><i class="lg ghost${tone ? ' over' : ''}"></i>Proyectado</span>
+        ${budget > 0 ? '<span><i class="lg mark"></i>Presupuesto</span>' : ''}
+      </div>
+      <div class="kpi-sub${tone ? ' warn' : ''}">${line1}</div>
+      ${notes.length ? `<div class="kpi-sub">${notes.join(' ')}</div>` : ''}
+    </div>`;
+}
+function dueSummary(m) {
+  if (m !== monthOf(isoDate())) return '';
+  const items = dueList(m);
+  if (!items.length) return '';
+  const total = items.reduce((s, i) => s + i.amount, 0);
+  const pend = items.filter(i => !i.paid);
+  const paid = total - pend.reduce((s, i) => s + i.amount, 0);
+  return `
+    <h2 class="section-title">Pagos fijos</h2>
+    <button class="kpi due-box" id="due-open">
+      <span class="kpi-label">Pagado ${money(paid)} de ${money(total)}</span>
+      <div class="track"><div class="fill in" data-w="${total ? paid / total : 0}" style="--d:240ms"></div></div>
+      <div class="kpi-sub">${pend.length ? `Faltan: ${pend.map(i => esc(i.name)).join(', ')}` : 'Ya pagaste todo lo de este mes.'}</div>
+    </button>`;
+}
+$('#summary').addEventListener('click', e => { if (e.target.closest('#due-open')) openDue(); });
 
 /* =========================================================
    Deudas
@@ -1065,6 +1152,247 @@ function openDebt(id, keepOpen = false, fromPct = null) {
 }
 
 /* =========================================================
+   Gastos fijos: pagos del mes
+   ========================================================= */
+function daysInMonth(m) {
+  const [y, mo] = m.split('-').map(Number);
+  return new Date(y, mo, 0).getDate();
+}
+// Gastos fijos + cuotas de deudas que debes, con su estado en el mes.
+function dueList(m = monthOf(isoDate())) {
+  const items = [];
+  const dim = daysInMonth(m);
+  for (const f of db.fixed) {
+    const paid = db.tx.filter(t => t.fixedId === f.id && monthOf(t.date) === m);
+    items.push({
+      kind: 'fixed', id: f.id, name: f.name, cat: f.cat, day: Math.min(f.day, dim),
+      amount: paid.length ? r2(paid.reduce((s, t) => s + t.amount, 0)) : f.amount,
+      paid: paid.length > 0, paidDate: paid.length ? paid[paid.length - 1].date : null,
+    });
+  }
+  for (const d of db.debts) {
+    if (d.dir !== 'debo' || !d.cuota) continue;
+    const pays = db.payments.filter(p => p.debtId === d.id && monthOf(p.date) === m);
+    if (!pays.length && (remainingOf(d) <= 0 || monthOf(isoDate(new Date(d.ts))) > m)) continue;
+    items.push({
+      kind: 'debt', id: d.id, name: d.name, cat: 'Cuota de deuda', day: Math.min(d.day, dim),
+      amount: pays.length ? r2(pays.reduce((s, p) => s + p.amount, 0)) : Math.min(d.cuota, remainingOf(d)),
+      paid: pays.length > 0, paidDate: pays.length ? pays[pays.length - 1].date : null,
+    });
+  }
+  return items.sort((a, b) => a.paid - b.paid || (a.day || 99) - (b.day || 99) || a.name.localeCompare(b.name));
+}
+function dueState(i) {
+  if (!i.day) return { txt: 'Sin día fijo', late: false };
+  const today = new Date().getDate();
+  if (i.day < today) return { txt: `Venció el ${i.day}`, late: true };
+  if (i.day === today) return { txt: 'Vence hoy', late: true };
+  return { txt: `Vence el ${i.day}`, late: false };
+}
+function renderDue(animate = false) {
+  const pend = dueList().filter(i => !i.paid);
+  const pill = $('#due-pill');
+  pill.hidden = !pend.length;
+  if (!pend.length) return;
+  const total = pend.reduce((s, i) => s + i.amount, 0);
+  pill.classList.toggle('late', pend.some(i => dueState(i).late));
+  const txt = `${pend.length} ${pend.length === 1 ? 'pago pendiente' : 'pagos pendientes'} · ${money(total)}`;
+  if (animate || $('#due-txt').textContent !== txt) reveal($('#due-txt'), txt, 200);
+}
+$('#due-pill').addEventListener('click', () => openDue());
+
+function openDue(focus) {
+  const m = monthOf(isoDate());
+  const items = dueList(m);
+  const pend = items.filter(i => !i.paid), done = items.filter(i => i.paid);
+  const total = items.reduce((s, i) => s + i.amount, 0);
+  const paidSum = done.reduce((s, i) => s + i.amount, 0);
+  const sh = $('#dsheet');
+  sh.innerHTML = `
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <h2>Pagos de ${monthLabel(m).toLowerCase()}</h2>
+    ${items.length ? `
+    <div class="debt-hero">
+      <span class="kpi-label">${pend.length ? 'Te falta pagar' : 'Todo pagado este mes'}</span>
+      <span class="mask"><span class="mask-in" id="due-rem">${money(total - paidSum)}</span></span>
+      <div class="track"><div class="fill in" id="due-fill"></div></div>
+      <div class="debt-sub"><span>Pagado ${money(paidSum)} de ${money(total)}</span><span>${done.length} de ${items.length}</span></div>
+    </div>` : '<p class="empty">Agrega tus gastos fijos (arriendo, servicios, suscripciones) y cada mes verás aquí lo que falta por pagar. Las cuotas de tus deudas también aparecen.</p>'}
+    ${pend.length ? `<h3 class="group-title">Por pagar</h3><div class="group">${pend.map(i => {
+      const st = dueState(i);
+      return `<div class="due-row" data-kind="${i.kind}" data-id="${i.id}">
+        <div class="d"><b>${esc(i.name)}</b><small class="${st.late ? 'late' : ''}">${st.txt} · ${esc(i.cat)}</small></div>
+        <input class="due-amt" type="text" inputmode="decimal" autocomplete="off" aria-label="Monto de ${esc(i.name)}" value="${plainNum(i.amount)}">
+        <button class="btn primary sm" data-pay>Pagar</button>
+      </div>`;
+    }).join('')}</div>
+    <p class="help">Puedes cambiar el monto antes de pagar, por ejemplo si un recibo llegó más alto. Se registra como gasto con la fecha de hoy.</p>` : ''}
+    ${done.length ? `<h3 class="group-title">Pagados</h3><div class="group">${done.map(i => `
+      <div class="due-row paid" data-id="${i.id}">
+        <span class="due-check" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <div class="d"><b>${esc(i.name)}</b><small>Pagado ${dayLabel(i.paidDate).toLowerCase()}</small></div>
+        <span class="a">${money(i.amount)}</span>
+      </div>`).join('')}</div>` : ''}
+    <div class="sheet-actions two">
+      <button class="btn ghost" id="due-edit">${db.fixed.length ? 'Editar gastos fijos' : 'Agregar gasto fijo'}</button>
+      <button class="btn ghost" id="due-close">Cerrar</button>
+    </div>`;
+
+  const fill = $('#due-fill');
+  if (fill) {
+    const to = total ? paidSum / total : 0;
+    const from = focus && focus.from != null ? focus.from : 0;
+    fill.style.transition = 'none';
+    fill.style.transform = `scaleX(${from})`;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      fill.style.transition = '';
+      fill.style.setProperty('--d', focus ? '80ms' : '200ms');
+      fill.style.transform = `scaleX(${to})`;
+    }));
+    reveal($('#due-rem'), null, focus ? 0 : 80);
+  }
+  // La "cámara" sigue al pago recién hecho: lo lleva a la vista y lo resalta.
+  if (focus && focus.id) {
+    const el = sh.querySelector(`.due-row.paid[data-id="${focus.id}"]`);
+    if (el) { el.classList.add('flash'); el.scrollIntoView({ block: 'nearest', behavior: reduceMotion.matches ? 'auto' : 'smooth' }); }
+  }
+
+  $('#due-close').onclick = hideSheet;
+  $('#due-edit').onclick = () => {
+    if (!db.fixed.length) return openFixedForm(null, 'due');
+    hideSheet();
+    go('set');
+    // La cámara baja hasta la sección de gastos fijos.
+    setTimeout(() => {
+      const g = $('#fixed-title');
+      g.scrollIntoView({ block: 'start', behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+      $('#fixed-list').classList.remove('flash'); void $('#fixed-list').offsetWidth; $('#fixed-list').classList.add('flash');
+    }, 280);
+  };
+  sh.onclick = e => {
+    const b = e.target.closest('[data-pay]');
+    if (!b) return;
+    const row = b.closest('.due-row');
+    const amount = parseAmount($('.due-amt', row).value);
+    if (!(amount > 0)) { $('.due-amt', row).focus(); toast('Escribe un monto válido'); return; }
+    payDue(row.dataset.kind, row.dataset.id, amount, row, total ? paidSum / total : 0);
+  };
+  if (openSheetEl !== sh) showSheet(sh);
+}
+
+function payDue(kind, id, amount, row, fromPct) {
+  const date = isoDate();
+  let tx, pay = null, name;
+  if (kind === 'fixed') {
+    const f = db.fixed.find(x => x.id === id);
+    if (!f) return;
+    name = f.name;
+    tx = { id: uid(), type: 'gasto', amount, cat: f.cat, note: f.name, date, ant: false, ts: Date.now(), fixedId: f.id };
+  } else {
+    const d = db.debts.find(x => x.id === id);
+    if (!d) return;
+    name = d.name;
+    tx = { id: uid(), type: 'gasto', amount, cat: DEBT_CAT.debo, note: `Abono · ${d.name}`, date, ant: false, ts: Date.now(), debtId: d.id };
+    pay = { id: uid(), debtId: d.id, amount, date, txId: tx.id, ts: Date.now() };
+    db.payments.push(pay);
+  }
+  db.tx.push(tx);
+  save();
+  const finish = () => {
+    renderHead(true);
+    if (current === 'sum') renderSummary();
+    if (current === 'debt') renderDebts();
+    if (openSheetEl === $('#dsheet')) openDue({ id, from: fromPct });
+    checkAchievements(900);
+  };
+  // Cadena: la fila sale hacia la derecha → la barra avanza → el pago aparece en "Pagados".
+  if (row && !reduceMotion.matches) { row.classList.add('paying'); setTimeout(finish, 220); }
+  else finish();
+  toast(`Pagado: ${name}`, 'Deshacer', () => {
+    db.tx = db.tx.filter(t => t.id !== tx.id);
+    if (pay) db.payments = db.payments.filter(p => p.id !== pay.id);
+    save();
+    renderHead();
+    if (current === 'sum') renderSummary();
+    if (current === 'debt') renderDebts();
+    if (openSheetEl === $('#dsheet')) openDue();
+  });
+}
+
+/* ---------- Formulario: nuevo / editar gasto fijo ---------- */
+function openFixedForm(id, back = 'set') {
+  const f = id ? db.fixed.find(x => x.id === id) : null;
+  const cats = [...db.cats.gasto];
+  if (f && !cats.includes(f.cat)) cats.push(f.cat);
+  const defCat = f ? f.cat : (cats.includes('Servicios') ? 'Servicios' : cats[0]);
+  const sh = $('#dsheet');
+  sh.innerHTML = `
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <h2>${f ? 'Editar gasto fijo' : 'Nuevo gasto fijo'}</h2>
+    <div class="group">
+      <label class="row"><span>Nombre</span><input id="ff-name" type="text" maxlength="40" placeholder="Ej: Arriendo, Internet" autocomplete="off" value="${f ? esc(f.name) : ''}"></label>
+      <label class="row"><span>Monto</span><input id="ff-amount" type="text" inputmode="decimal" autocomplete="off" value="${f ? plainNum(f.amount) : ''}"></label>
+      <label class="row"><span>Categoría</span><select id="ff-cat">${cats.map(c => `<option${c === defCat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+      <label class="row"><span>Día de pago</span><input id="ff-day" type="text" inputmode="numeric" placeholder="Opcional" maxlength="2" autocomplete="off" value="${f && f.day ? f.day : ''}"></label>
+    </div>
+    <p class="help">Si el monto cambia cada mes (como los servicios), pon un valor aproximado. Lo puedes ajustar al pagar.</p>
+    <div class="sheet-actions${f ? '' : ' two'}">
+      ${f ? '<button class="btn ghost danger" id="ff-del">Eliminar</button>' : ''}
+      <button class="btn ghost" id="ff-cancel">Cancelar</button>
+      <button class="btn primary" id="ff-save">Guardar</button>
+    </div>`;
+  const leave = () => {
+    renderSettings();
+    renderHead();
+    if (back === 'due') openDue(); else hideSheet();
+  };
+  $('#ff-cancel').onclick = () => (back === 'due' ? openDue() : hideSheet());
+  $('#ff-save').onclick = () => {
+    const name = $('#ff-name').value.trim();
+    const amount = parseAmount($('#ff-amount').value);
+    const day = parseInt($('#ff-day').value, 10) || 0;
+    if (!name) { $('#ff-name').focus(); toast('Escribe un nombre'); return; }
+    if (!(amount > 0)) { $('#ff-amount').focus(); toast('Escribe el monto'); return; }
+    if (day < 0 || day > 31) { $('#ff-day').focus(); toast('El día debe estar entre 1 y 31'); return; }
+    const data = { name, amount, cat: $('#ff-cat').value, day };
+    if (f) Object.assign(f, data);
+    else db.fixed.push({ id: uid(), ts: Date.now(), ...data });
+    save();
+    fixedFocus = f ? f.id : db.fixed[db.fixed.length - 1].id;
+    leave();
+    toast(f ? 'Gasto fijo actualizado' : 'Gasto fijo agregado');
+  };
+  if (f) $('#ff-del').onclick = () => {
+    if (!confirm(`¿Eliminar "${f.name}"? Los pagos que ya están en el historial se conservan.`)) return;
+    db.fixed = db.fixed.filter(x => x.id !== f.id);
+    save();
+    leave();
+    toast('Gasto fijo eliminado');
+  };
+  if (openSheetEl !== sh) showSheet(sh);
+  if (!f) setTimeout(() => $('#ff-name').focus(), 350);
+}
+
+let fixedFocus = null;
+function renderFixedSettings() {
+  const box = $('#fixed-list');
+  box.innerHTML = db.fixed
+    .slice().sort((a, b) => (a.day || 99) - (b.day || 99) || a.name.localeCompare(b.name))
+    .map(f => `<button class="row action fixed-row" data-fixed="${f.id}"><span class="fx-name">${esc(f.name)}</span><span class="fx-v">${money(f.amount)}${f.day ? ` · día ${f.day}` : ''}</span></button>`)
+    .join('') + '<button class="row action" id="fixed-add">Agregar gasto fijo</button>';
+  if (fixedFocus) {
+    const el = box.querySelector(`[data-fixed="${fixedFocus}"]`);
+    if (el) el.classList.add('flash');
+    fixedFocus = null;
+  }
+}
+$('#fixed-list').addEventListener('click', e => {
+  if (e.target.closest('#fixed-add')) return openFixedForm();
+  const r = e.target.closest('[data-fixed]');
+  if (r) openFixedForm(r.dataset.fixed);
+});
+
+/* =========================================================
    Ajustes
    ========================================================= */
 function renderSettings() {
@@ -1080,6 +1408,11 @@ function renderSettings() {
   renderCatEditor('gasto');
   renderCatEditor('ingreso');
   $('#set-ach').checked = s.achievements;
+  renderFixedSettings();
+  $('#set-backup').value = String(s.backupEvery);
+  $('#backup-note').textContent = s.lastBackup
+    ? `Último respaldo completo: ${agoText(s.lastBackup)}.`
+    : 'Todavía no has hecho un respaldo completo.';
   const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   $('#install-hint').hidden = standalone;
 }
@@ -1164,15 +1497,77 @@ async function shareOrDownload(name, text, mime) {
   const blob = new Blob([text], { type: mime });
   const file = new File([blob], name, { type: mime });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: name }); return; }
-    catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.share({ files: [file], title: name }); return true; }
+    catch (e) { if (e.name === 'AbortError') return false; }
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  return true;
 }
+function agoText(ts) {
+  const start = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
+  const n = Math.round((start(Date.now()) - start(ts)) / 864e5);
+  return n <= 0 ? 'hoy' : n === 1 ? 'ayer' : `hace ${n} días`;
+}
+async function exportBackup() {
+  const ok = await shareOrDownload(`respaldo-gastos-${isoDate()}.json`, JSON.stringify({ app: 'misgastos', version: 1, exported: new Date().toISOString(), ...db }, null, 1), 'application/json');
+  if (ok) {
+    db.settings.lastBackup = Date.now();
+    db.settings.backupSnooze = '';
+    save();
+    if (current === 'set') renderSettings();
+  }
+  return ok;
+}
+
+/* ---------- Recordatorio de respaldo ---------- */
+function backupDue() {
+  const s = db.settings;
+  if (!s.backupEvery || !db.tx.length) return false;
+  if (s.backupSnooze && s.backupSnooze > isoDate()) return false;
+  const first = db.tx.reduce((m, t) => Math.min(m, t.ts || Date.now()), Date.now());
+  return Date.now() - Math.max(s.lastBackup, first) >= s.backupEvery * 864e5;
+}
+let nudgeTimer;
+function maybeNudge(delay = 1500) {
+  clearTimeout(nudgeTimer);
+  nudgeTimer = setTimeout(() => {
+    const n = $('#nudge');
+    if (!n.hidden || openSheetEl || !backupDue()) return;
+    const s = db.settings;
+    $('#nudge-s').textContent = s.lastBackup
+      ? `Tu último respaldo fue ${agoText(s.lastBackup)}. Guárdalo en Archivos o iCloud por si cambias o pierdes el teléfono.`
+      : 'Aún no tienes una copia de tus datos. Guárdala en Archivos o iCloud por si cambias o pierdes el teléfono.';
+    n.hidden = false;
+    document.body.classList.add('nudge-on');
+    void n.offsetWidth;
+    n.classList.add('is-on');
+    reveal($('.nudge-t .mask-in', n), null, 160);
+  }, delay);
+}
+function hideNudge() {
+  const n = $('#nudge');
+  n.classList.remove('is-on');
+  document.body.classList.remove('nudge-on');
+  setTimeout(() => { if (!n.classList.contains('is-on')) n.hidden = true; }, reduceMotion.matches ? 0 : 260);
+}
+$('#nudge-later').addEventListener('click', () => {
+  db.settings.backupSnooze = addDays(isoDate(), 3);
+  save();
+  hideNudge();
+  toast('Te lo recuerdo en 3 días');
+});
+$('#nudge-go').addEventListener('click', async () => {
+  if (await exportBackup()) { hideNudge(); toast('Respaldo listo'); }
+});
+$('#set-backup').addEventListener('change', e => {
+  db.settings.backupEvery = +e.target.value;
+  save();
+  toast('Guardado');
+});
 const csvCell = v => /[",\n;]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
 $('#exp-csv').addEventListener('click', () => {
   const rows = [['fecha', 'tipo', 'categoria', 'monto', 'hormiga', 'nota']];
@@ -1180,8 +1575,8 @@ $('#exp-csv').addEventListener('click', () => {
     .forEach(t => rows.push([t.date, t.type, t.cat, t.amount.toFixed(2), t.ant ? 'si' : 'no', t.note || '']));
   shareOrDownload(`gastos-${isoDate()}.csv`, '\ufeff' + rows.map(r => r.map(csvCell).join(',')).join('\n'), 'text/csv');
 });
-$('#exp-json').addEventListener('click', () => {
-  shareOrDownload(`respaldo-gastos-${isoDate()}.json`, JSON.stringify({ app: 'misgastos', version: 1, exported: new Date().toISOString(), ...db }, null, 1), 'application/json');
+$('#exp-json').addEventListener('click', async () => {
+  if (await exportBackup()) { if (!$('#nudge').hidden) hideNudge(); toast('Respaldo listo'); }
 });
 $('#imp').addEventListener('click', () => $('#imp-file').click());
 $('#imp-file').addEventListener('change', async e => {
@@ -1260,6 +1655,7 @@ $('#key-dec').style.visibility = db.settings.decimals ? '' : 'hidden';
 setType('gasto');
 renderHead(true);
 checkAchievements(900);
+maybeNudge(1800);
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
