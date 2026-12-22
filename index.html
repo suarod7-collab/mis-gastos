@@ -26,6 +26,10 @@
         <span class="stat-label">Gastado este mes</span>
         <span class="mask"><span class="mask-in" id="head-spent">—</span></span>
       </div>
+      <div class="month-stat mid" id="streak-box" hidden>
+        <span class="stat-label">Racha</span>
+        <span class="mask"><span class="mask-in" id="head-streak"></span></span>
+      </div>
       <div class="month-stat right">
         <span class="stat-label">Saldo</span>
         <span class="mask"><span class="mask-in" id="head-balance">—</span></span>
@@ -139,6 +143,12 @@
     <h2 class="group-title">Categorías de ingreso</h2>
     <div class="group" id="cats-ingreso"></div>
 
+    <h2 class="group-title">Logros</h2>
+    <div class="group">
+      <label class="row"><span>Mostrar racha y logros</span><input id="set-ach" type="checkbox" class="switch"></label>
+    </div>
+    <p class="help">Racha de días registrando, meses con menos gastos hormiga que el anterior y meses dentro del presupuesto.</p>
+
     <h2 class="group-title">Respaldo</h2>
     <div class="group">
       <button class="row action" id="exp-csv">Exportar movimientos (CSV)</button>
@@ -151,7 +161,7 @@
     <div class="group">
       <button class="row action danger" id="wipe">Borrar todos los datos</button>
     </div>
-    <p class="help version">Mis gastos · v2</p>
+    <p class="help version">Mis gastos · v3</p>
   </section>
 
   <nav class="tabs" id="tabs" aria-label="Secciones">
@@ -188,6 +198,16 @@
 
 <!-- Hoja de deudas (contenido dinámico) -->
 <div class="sheet" id="dsheet" role="dialog" aria-modal="true" hidden></div>
+
+<!-- Aviso de logro -->
+<div class="ach" id="ach" role="status" aria-live="polite" hidden>
+  <span class="ach-dot" aria-hidden="true"></span>
+  <div class="ach-body">
+    <span class="ach-k">Nuevo logro</span>
+    <span class="mask"><span class="mask-in ach-t"></span></span>
+    <span class="ach-s"></span>
+  </div>
+</div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 

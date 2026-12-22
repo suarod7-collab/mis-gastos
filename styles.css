@@ -42,6 +42,7 @@
 
 /* ---------- Base ---------- */
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; background: var(--bg); }
 body {
   color: var(--ink);
@@ -309,6 +310,31 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .pay-row .a { font-weight: 600; font-variant-numeric: tabular-nums; }
 .sheet-actions.two { grid-template-columns: 1fr 1fr; }
 .sheet .empty { padding: 16px; }
+
+/* ---------- Logros ---------- */
+.month-stat.mid { align-items: center; text-align: center; }
+.month-stat.mid .mask-in { color: var(--ant); }
+.ach-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ant); flex: none; margin-top: 6px; }
+.ach-row { display: flex; gap: 12px; align-items: flex-start; }
+.ach-row .kpi-sub { margin-top: 2px; }
+.ach {
+  position: fixed; z-index: 70; left: 12px; right: 12px; top: calc(var(--safe-t) + 10px);
+  display: flex; gap: 12px; align-items: flex-start;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md);
+  padding: 12px 14px; box-shadow: 0 8px 24px rgba(0,0,0,.12);
+  transform: translateY(calc(-100% - 24px)); opacity: 0;
+  transition: transform 200ms var(--ease-out), opacity 200ms var(--ease-out);
+}
+.ach.is-on {
+  transform: none; opacity: 1;
+  transition: transform 460ms var(--ease-drawer), opacity 200ms var(--ease-out);
+}
+.ach-body { display: flex; flex-direction: column; min-width: 0; }
+.ach-k { font-size: 12px; color: var(--ant); font-weight: 600; }
+.ach-t { font: 600 17px/1.25 var(--font-display); }
+.ach-s { font-size: 13px; color: var(--ink-2); margin-top: 2px; opacity: 0; transition: opacity 240ms var(--ease-out); }
+.ach.is-on .ach-s { opacity: 1; transition-delay: 320ms; }
+@media (prefers-reduced-motion: reduce) { .ach, .ach.is-on { transform: none; } }
 
 /* ---------- Ajustes ---------- */
 .group-title { font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 22px 4px 6px; }

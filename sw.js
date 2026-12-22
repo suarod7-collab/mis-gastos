@@ -1,5 +1,5 @@
 // Cambia VERSION cada vez que publiques cambios, para que los teléfonos descarguen la nueva versión.
-const VERSION = 'misgastos-v2';
+const VERSION = 'misgastos-v3';
 const FILES = [
   './',
   './index.html',

@@ -12,7 +12,7 @@ const numLocale = () => NUM_FORMATS[db.settings.numfmt] || 'es-CO';
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 const DEFAULTS = {
-  settings: { currency: 'COP', decimals: 2, ant: 15000, budget: 0, numfmt: 'co' },
+  settings: { currency: 'COP', decimals: 2, ant: 15000, budget: 0, numfmt: 'co', achievements: true },
   cats: {
     gasto: ['Comida', 'Café y snacks', 'Transporte', 'Mercado', 'Servicios', 'Arriendo', 'Salud', 'Ocio', 'Compras', 'Otros'],
     ingreso: ['Salario', 'Extra', 'Ventas', 'Otros'],
@@ -20,6 +20,7 @@ const DEFAULTS = {
   tx: [], // {id, type, amount, cat, note, date:'YYYY-MM-DD', ant:bool, ts, debtId?}
   debts: [], // {id, dir:'debo'|'medeben', name, total, cuota, day, note, ts}
   payments: [], // {id, debtId, amount, date, txId|null, ts}
+  ach: [], // logros: {key, type:'streak'|'ant'|'budget', n?, month?, saved?, under?, date}
 };
 const DEBT_CAT = { debo: 'Pago de deuda', medeben: 'Cobro de deuda' };
 
@@ -47,7 +48,9 @@ function normalize(d) {
     if (Array.isArray(d.payments)) out.payments = d.payments
       .filter(p => p && ids.has(p.debtId) && +p.amount > 0 && /^\d{4}-\d{2}-\d{2}$/.test(p.date))
       .map(p => ({ ...p, amount: +p.amount }));
+    if (Array.isArray(d.ach)) out.ach = d.ach.filter(a => a && a.key && a.type);
   }
+  out.settings.achievements = out.settings.achievements !== false;
   out.settings.decimals = +out.settings.decimals === 0 ? 0 : 2;
   if (!NUM_FORMATS[out.settings.numfmt]) out.settings.numfmt = 'co';
   out.settings.ant = Math.max(0, +out.settings.ant || 0);
@@ -324,6 +327,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     if (Date.now() - lastSeen > 30 * 60 * 1000) dateEl.value = isoDate();
     if (current === 'add') renderHead();
+    checkAchievements(600);
   } else lastSeen = Date.now();
 });
 
@@ -352,6 +356,7 @@ function saveEntry() {
     resetEntry();
     renderHead(true);
     toast(doneMsg);
+    checkAchievements(300);
     return;
   }
   const from = amountEl.getBoundingClientRect();
@@ -378,6 +383,8 @@ function saveEntry() {
     const t = $('.tab[data-go="list"]');
     t.classList.remove('pulse'); void t.offsetWidth; t.classList.add('pulse');
     renderHead(true);
+    // El logro llega al final de la cadena, cuando ya se revelaron las cifras.
+    checkAchievements(450);
   };
 }
 let lastSavedId = null;
@@ -407,6 +414,126 @@ function renderHead(animate = false) {
   const s = money(m.exp), b = money(m.bal);
   if (animate || spent.textContent !== s) reveal(spent, s, 0);
   if (animate || bal.textContent !== b) reveal(bal, b, 70);
+  const n = db.settings.achievements ? currentStreak() : 0;
+  const box = $('#streak-box'), el = $('#head-streak');
+  box.hidden = n < 2;
+  const txt = `${n} días`;
+  if (n >= 2 && el.textContent !== txt) reveal(el, txt, 140);
+}
+
+/* =========================================================
+   Logros
+   ========================================================= */
+const STREAK_STEPS = [3, 7, 14, 30, 60, 100, 200, 365];
+function addDays(iso, n) {
+  const [y, m, d] = iso.split('-').map(Number);
+  return isoDate(new Date(y, m - 1, d + n));
+}
+// Un día cuenta para la racha si ese día registraste algo (o anotaste algo con esa fecha).
+function activeDays() {
+  const s = new Set();
+  for (const t of db.tx) { s.add(t.date); if (t.ts) s.add(isoDate(new Date(t.ts))); }
+  return s;
+}
+function currentStreak(days = activeDays()) {
+  let d = isoDate();
+  if (!days.has(d)) d = addDays(d, -1); // la racha sigue viva hasta que termine el día de hoy
+  let n = 0;
+  while (days.has(d)) { n++; d = addDays(d, -1); }
+  return n;
+}
+function bestStreak(days = activeDays()) {
+  let best = 0, run = 0, prev = null;
+  for (const d of [...days].sort()) {
+    run = prev && addDays(prev, 1) === d ? run + 1 : 1;
+    best = Math.max(best, run);
+    prev = d;
+  }
+  return best;
+}
+function prevMonth(m) {
+  const [y, mo] = m.split('-').map(Number);
+  return monthOf(isoDate(new Date(y, mo - 2, 1)));
+}
+const achQueue = [];
+function unlock(a) {
+  if (db.ach.some(x => x.key === a.key)) return;
+  const item = { ...a, date: isoDate() };
+  db.ach.push(item);
+  achQueue.push(item);
+}
+function checkAchievements(delay = 0) {
+  if (!db.settings.achievements) return;
+  const streak = currentStreak();
+  for (const s of STREAK_STEPS) if (streak >= s) unlock({ key: 'streak-' + s, type: 'streak', n: s });
+  // Logros mensuales: solo para meses que ya terminaron.
+  const cur = monthOf(isoDate());
+  const months = [...new Set(db.tx.map(t => monthOf(t.date)))].filter(m => m < cur).sort();
+  const withData = new Set(months);
+  for (const m of months) {
+    const t = monthTotals(m);
+    const p = prevMonth(m);
+    if (withData.has(p)) {
+      const tp = monthTotals(p);
+      if (tp.ant > 0 && t.ant < tp.ant) unlock({ key: 'ant-' + m, type: 'ant', month: m, saved: Math.round((tp.ant - t.ant) * 100) / 100 });
+    }
+    const b = db.settings.budget;
+    if (b > 0 && t.exp > 0 && t.exp <= b) unlock({ key: 'budget-' + m, type: 'budget', month: m, under: Math.round((b - t.exp) * 100) / 100 });
+  }
+  if (achQueue.length) { save(); setTimeout(showNextAch, delay); }
+}
+function achText(a) {
+  const mes = a.month ? monthLabel(a.month).toLowerCase() : '';
+  if (a.type === 'streak') return { t: `${a.n} días seguidos`, s: 'Registraste tus movimientos todos los días.' };
+  if (a.type === 'ant') return { t: 'Hormiga a la baja', s: `En ${mes} gastaste ${money(a.saved)} menos en gastos hormiga que el mes anterior.` };
+  return { t: 'Mes dentro del presupuesto', s: `En ${mes} no pasaste el tope y te sobraron ${money(a.under)}.` };
+}
+// Aviso de logro, en cadena: la tarjeta baja → el título se revela con máscara → aparece el detalle.
+let achBusy = false;
+function showNextAch() {
+  if (achBusy || !achQueue.length) return;
+  const card = $('#ach');
+  let t, s;
+  if (achQueue.length > 2) {
+    t = `${achQueue.length} logros nuevos`;
+    s = 'Míralos en Resumen.';
+    achQueue.length = 0;
+  } else {
+    ({ t, s } = achText(achQueue.shift()));
+  }
+  achBusy = true;
+  $('.ach-t', card).textContent = t;
+  $('.ach-s', card).textContent = s;
+  card.hidden = false;
+  void card.offsetWidth;
+  card.classList.add('is-on');
+  reveal($('.ach-t', card), null, 160);
+  setTimeout(() => {
+    card.classList.remove('is-on');
+    setTimeout(() => { card.hidden = true; achBusy = false; showNextAch(); }, 260);
+  }, 3600);
+}
+$('#ach').addEventListener('click', () => {
+  $('#ach').classList.remove('is-on');
+});
+
+function achSummary(m) {
+  if (!db.settings.achievements) return '';
+  const list = db.ach.filter(a => a.month === m || (a.type === 'streak' && monthOf(a.date) === m))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const isCur = m === monthOf(isoDate());
+  if (!list.length && !isCur) return '';
+  const days = activeDays();
+  const rows = [];
+  if (isCur) {
+    rows.push(`<div class="bar bar-top"><span class="bar-name">Racha actual</span><span class="bar-amt">${currentStreak(days)} días</span></div>`);
+    rows.push(`<div class="bar bar-top"><span class="bar-name">Mejor racha</span><span class="bar-amt">${bestStreak(days)} días</span></div>`);
+  }
+  for (const a of list) {
+    const { t, s } = achText(a);
+    rows.push(`<div class="bar ach-row"><span class="ach-dot" aria-hidden="true"></span><div><div class="bar-name">${esc(t)}</div><div class="kpi-sub">${esc(s)}</div></div></div>`);
+  }
+  return `<h2 class="section-title">Logros</h2><div class="bars">${rows.join('')}</div>`;
 }
 
 /* =========================================================
@@ -664,6 +791,8 @@ function renderSummary() {
       </div>
     </div>
 
+    ${achSummary(curMonth)}
+
     ${debtSummary(curMonth)}
 
     ${gastoRows.length ? `<h2 class="section-title">Gastos por categoría</h2><div class="bars">${bars(gastoRows, m.exp)}</div>` : ''}
@@ -909,6 +1038,7 @@ function openDebt(id, keepOpen = false, fromPct = null) {
     renderDebts();
     openDebt(d.id, true, before);
     toast(remainingOf(d) <= 0 ? (debo ? '¡Deuda pagada!' : '¡Te pagaron todo!') : `Abono registrado: ${money(amount)}`);
+    if (pay.txId) checkAchievements(900);
   };
 
   sh.onclick = e => {
@@ -949,6 +1079,7 @@ function renderSettings() {
   $('#set-budget').value = plainNum(s.budget);
   renderCatEditor('gasto');
   renderCatEditor('ingreso');
+  $('#set-ach').checked = s.achievements;
   const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   $('#install-hint').hidden = standalone;
 }
@@ -965,6 +1096,12 @@ $('#set-decimals').addEventListener('change', e => {
   $('#key-dec').style.visibility = db.settings.decimals ? '' : 'hidden';
   settingsChanged();
   renderSettings();
+});
+$('#set-ach').addEventListener('change', e => {
+  db.settings.achievements = e.target.checked;
+  save();
+  renderHead();
+  if (e.target.checked) checkAchievements(300);
 });
 $('#set-numfmt').addEventListener('change', e => {
   db.settings.numfmt = e.target.value;
@@ -1122,6 +1259,7 @@ $('#key-dec').textContent = decSep();
 $('#key-dec').style.visibility = db.settings.decimals ? '' : 'hidden';
 setType('gasto');
 renderHead(true);
+checkAchievements(900);
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
