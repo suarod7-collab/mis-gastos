@@ -187,18 +187,18 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 /* ---------- Tabs ---------- */
 .tabs {
   position: absolute; left: 0; right: 0; bottom: 0; z-index: 10;
-  display: grid; grid-template-columns: repeat(4, 1fr);
+  display: grid; grid-template-columns: repeat(5, 1fr);
   height: calc(var(--tabs-h) + var(--safe-b)); padding-bottom: var(--safe-b);
   background: color-mix(in srgb, var(--bg) 86%, transparent);
   -webkit-backdrop-filter: saturate(1.4) blur(16px); backdrop-filter: saturate(1.4) blur(16px);
   border-top: 1px solid var(--line);
 }
-.tab { font-size: 13px; font-weight: 600; color: var(--ink-3); transition: color 200ms var(--ease-out), transform 160ms var(--ease-out); }
+.tab { font-size: 12.5px; white-space: nowrap; font-weight: 600; color: var(--ink-3); transition: color 200ms var(--ease-out), transform 160ms var(--ease-out); }
 .tab.is-on { color: var(--ink); }
 .tab.pulse { animation: pulse 360ms var(--ease-out); }
 @keyframes pulse { 40% { transform: scale(1.12); color: var(--ink); } }
 .tab-ind {
-  position: absolute; top: -1px; left: 0; width: 25%; height: 2px;
+  position: absolute; top: -1px; left: 0; width: 20%; height: 2px;
   display: flex; justify-content: center; pointer-events: none;
   transition: transform 340ms var(--ease-move);
 }
@@ -278,6 +278,37 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .bar-name { font-weight: 500; }
 .bar-amt { font-weight: 600; }
 .bar-pct { color: var(--ink-3); font-weight: 500; margin-left: 6px; }
+
+/* ---------- Deudas ---------- */
+.btn.block { display: block; width: 100%; margin-top: 12px; }
+.debt-list { display: flex; flex-direction: column; gap: 8px; }
+.debt {
+  display: block; width: 100%; text-align: left;
+  background: var(--surface); border-radius: var(--r-md); padding: 14px;
+  transition: transform 120ms var(--ease-out), background-color 160ms var(--ease-out);
+}
+.debt:active { transform: scale(0.98); }
+.debt.flash { animation: flash 1200ms var(--ease-out); }
+.debt-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.debt-name { font-weight: 600; font-size: 16px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.debt-rem { font: 600 18px/1.2 var(--font-display); }
+.debt-sub { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); margin-top: 8px; font-variant-numeric: tabular-nums; }
+.fill.in { background: var(--income); }
+.seg[data-v="medeben"] .seg-thumb { transform: translateX(100%); }
+
+.debt-hero { background: var(--surface); border-radius: var(--r-md); padding: 14px; margin-bottom: 12px; }
+.debt-hero .mask-in { font: 600 32px/1.15 var(--font-display); letter-spacing: -0.02em; }
+.sheet .group { margin-bottom: 10px; }
+.sheet .group .row { margin-bottom: 0; border-top: 1px solid var(--line); border-radius: 0; }
+.sheet .group .row:first-child { border-top: 0; }
+.sheet .group-title { margin-top: 16px; }
+.pay-row { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 6px 0 14px; border-top: 1px solid var(--line); }
+.pay-row:first-child { border-top: 0; }
+.pay-row .d { flex: 1; min-width: 0; }
+.pay-row .d small { display: block; font-size: 12px; color: var(--ink-3); }
+.pay-row .a { font-weight: 600; font-variant-numeric: tabular-nums; }
+.sheet-actions.two { grid-template-columns: 1fr 1fr; }
+.sheet .empty { padding: 16px; }
 
 /* ---------- Ajustes ---------- */
 .group-title { font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 22px 4px 6px; }

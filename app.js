@@ -17,8 +17,11 @@ const DEFAULTS = {
     gasto: ['Comida', 'Café y snacks', 'Transporte', 'Mercado', 'Servicios', 'Arriendo', 'Salud', 'Ocio', 'Compras', 'Otros'],
     ingreso: ['Salario', 'Extra', 'Ventas', 'Otros'],
   },
-  tx: [], // {id, type, amount, cat, note, date:'YYYY-MM-DD', ant:bool, ts}
+  tx: [], // {id, type, amount, cat, note, date:'YYYY-MM-DD', ant:bool, ts, debtId?}
+  debts: [], // {id, dir:'debo'|'medeben', name, total, cuota, day, note, ts}
+  payments: [], // {id, debtId, amount, date, txId|null, ts}
 };
+const DEBT_CAT = { debo: 'Pago de deuda', medeben: 'Cobro de deuda' };
 
 /* ---------- Almacenamiento ---------- */
 function load() {
@@ -37,6 +40,13 @@ function normalize(d) {
     if (d.cats && Array.isArray(d.cats.gasto) && d.cats.gasto.length) out.cats.gasto = d.cats.gasto.map(String);
     if (d.cats && Array.isArray(d.cats.ingreso) && d.cats.ingreso.length) out.cats.ingreso = d.cats.ingreso.map(String);
     if (Array.isArray(d.tx)) out.tx = d.tx.filter(validTx).map(t => ({ ...t, amount: +t.amount, ant: !!t.ant }));
+    if (Array.isArray(d.debts)) out.debts = d.debts
+      .filter(x => x && x.id && (x.dir === 'debo' || x.dir === 'medeben') && +x.total > 0)
+      .map(x => ({ ...x, name: String(x.name || 'Deuda'), total: +x.total, cuota: Math.max(0, +x.cuota || 0), day: Math.min(31, Math.max(0, parseInt(x.day) || 0)) }));
+    const ids = new Set(out.debts.map(x => x.id));
+    if (Array.isArray(d.payments)) out.payments = d.payments
+      .filter(p => p && ids.has(p.debtId) && +p.amount > 0 && /^\d{4}-\d{2}-\d{2}$/.test(p.date))
+      .map(p => ({ ...p, amount: +p.amount }));
   }
   out.settings.decimals = +out.settings.decimals === 0 ? 0 : 2;
   if (!NUM_FORMATS[out.settings.numfmt]) out.settings.numfmt = 'co';
@@ -139,7 +149,7 @@ function toast(msg, actionLabel, action) {
 /* =========================================================
    Navegación
    ========================================================= */
-const ORDER = ['add', 'list', 'sum', 'set'];
+const ORDER = ['add', 'list', 'sum', 'debt', 'set'];
 let current = 'add';
 let curMonth = monthOf(isoDate());
 
@@ -157,6 +167,7 @@ function go(name, opts = {}) {
   if (name === 'add') renderHead();
   if (name === 'list') renderList(opts.focusId);
   if (name === 'sum') renderSummary();
+  if (name === 'debt') renderDebts();
   if (name === 'set') renderSettings();
 }
 $('#tabs').addEventListener('click', e => {
@@ -297,7 +308,7 @@ $('#ant-chip').addEventListener('click', () => {
 });
 
 document.addEventListener('keydown', e => {
-  if (current !== 'add' || e.target.closest('input, select, textarea') || !$('#sheet').hidden) return;
+  if (current !== 'add' || e.target.closest('input, select, textarea') || openSheetEl) return;
   if (/^\d$/.test(e.key)) press(e.key);
   else if (e.key === '.' || e.key === ',') press('.');
   else if (e.key === 'Backspace') press('back');
@@ -511,9 +522,23 @@ function openSheet(id) {
   $('#ed-date').value = t.date;
   $('#ed-ant').checked = !!t.ant;
   setEdType(t.type);
-  const back = $('#sheet-back'), sheet = $('#sheet');
+  showSheet($('#sheet'));
+}
+/* Hojas inferiores: entran deslizándose desde abajo (transform) */
+let openSheetEl = null;
+function showSheet(sheet) {
+  const back = $('#sheet-back');
+  openSheetEl = sheet;
   back.hidden = false; sheet.hidden = false;
+  sheet.scrollTop = 0;
   requestAnimationFrame(() => requestAnimationFrame(() => { back.classList.add('is-open'); sheet.classList.add('is-open'); }));
+}
+function hideSheet() {
+  const back = $('#sheet-back'), sheet = openSheetEl;
+  if (!sheet) return;
+  openSheetEl = null;
+  back.classList.remove('is-open'); sheet.classList.remove('is-open');
+  setTimeout(() => { if (openSheetEl !== sheet) { sheet.hidden = true; if (!openSheetEl) back.hidden = true; } }, reduceMotion.matches ? 0 : 240);
 }
 function setEdType(type) {
   editing.type = type;
@@ -530,14 +555,12 @@ $('#ed-seg').addEventListener('click', e => {
   if (b) { editing.cat = null; setEdType(b.dataset.type); }
 });
 function closeSheet() {
-  const back = $('#sheet-back'), sheet = $('#sheet');
-  back.classList.remove('is-open'); sheet.classList.remove('is-open');
-  setTimeout(() => { back.hidden = true; sheet.hidden = true; }, reduceMotion.matches ? 0 : 240);
+  hideSheet();
   editing = null;
 }
-$('#sheet-back').addEventListener('click', closeSheet);
+$('#sheet-back').addEventListener('click', () => { editing = null; hideSheet(); });
 $('#ed-cancel').addEventListener('click', closeSheet);
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && editing) closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && openSheetEl) { editing = null; hideSheet(); } });
 $('#ed-save').addEventListener('click', () => {
   const amount = parseAmount($('#ed-amount').value);
   if (!(amount > 0)) { $('#ed-amount').focus(); toast('Escribe un monto válido'); return; }
@@ -550,6 +573,9 @@ $('#ed-save').addEventListener('click', () => {
     date: $('#ed-date').value || t.date,
     ant: editing.type === 'gasto' && $('#ed-ant').checked,
   });
+  // Si el movimiento es un abono a una deuda, el abono se actualiza igual.
+  const pay = t.debtId && db.payments.find(p => p.txId === t.id);
+  if (pay) { pay.amount = t.amount; pay.date = t.date; }
   save();
   const id = t.id;
   closeSheet();
@@ -561,10 +587,17 @@ $('#ed-del').addEventListener('click', () => {
   const idx = db.tx.findIndex(x => x.id === editing.id);
   if (idx < 0) return;
   const [removed] = db.tx.splice(idx, 1);
+  // Si era un abono a una deuda, también se quita el abono.
+  const pIdx = db.payments.findIndex(p => p.txId === removed.id);
+  const removedPay = pIdx > -1 ? db.payments.splice(pIdx, 1)[0] : null;
   save();
   closeSheet();
   renderList();
-  toast('Movimiento eliminado', 'Deshacer', () => { db.tx.push(removed); save(); renderList(removed.id); });
+  toast(removedPay ? 'Movimiento y abono eliminados' : 'Movimiento eliminado', 'Deshacer', () => {
+    db.tx.push(removed);
+    if (removedPay) db.payments.push(removedPay);
+    save(); renderList(removed.id);
+  });
 });
 
 /* =========================================================
@@ -631,6 +664,8 @@ function renderSummary() {
       </div>
     </div>
 
+    ${debtSummary(curMonth)}
+
     ${gastoRows.length ? `<h2 class="section-title">Gastos por categoría</h2><div class="bars">${bars(gastoRows, m.exp)}</div>` : ''}
     ${ingresoRows.length ? `<h2 class="section-title">Ingresos por categoría</h2><div class="bars">${bars(ingresoRows, m.inc)}</div>` : ''}
   `;
@@ -639,6 +674,264 @@ function renderSummary() {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     $$('.fill', box).forEach(f => (f.style.transform = `scaleX(${f.dataset.w})`));
   }));
+}
+
+/* =========================================================
+   Deudas
+   ========================================================= */
+const r2 = n => Math.round(n * 100) / 100;
+const paidOf = id => r2(db.payments.filter(p => p.debtId === id).reduce((s, p) => s + p.amount, 0));
+const remainingOf = d => Math.max(0, r2(d.total - paidOf(d.id)));
+const pctOf = d => Math.min(1, paidOf(d.id) / d.total);
+let debtFocus = null; // la "cámara" va a esta deuda al volver a la lista
+
+function debtSummary(m) {
+  let out = 0, inn = 0;
+  for (const p of db.payments) {
+    if (monthOf(p.date) !== m) continue;
+    const d = db.debts.find(x => x.id === p.debtId);
+    if (!d) continue;
+    if (d.dir === 'debo') out += p.amount; else inn += p.amount;
+  }
+  const owe = db.debts.filter(d => d.dir === 'debo').reduce((s, d) => s + remainingOf(d), 0);
+  const owed = db.debts.filter(d => d.dir === 'medeben').reduce((s, d) => s + remainingOf(d), 0);
+  if (!out && !inn && !owe && !owed) return '';
+  return `
+    <h2 class="section-title">Deudas</h2>
+    <div class="bars">
+      <div class="bar bar-top"><span class="bar-name">Abonaste este mes</span><span class="bar-amt">${money(out)}</span></div>
+      <div class="bar bar-top"><span class="bar-name">Te pagaron este mes</span><span class="bar-amt">${money(inn)}</span></div>
+      <div class="bar bar-top"><span class="bar-name">Debes en total</span><span class="bar-amt">${money(owe)}</span></div>
+      ${owed ? `<div class="bar bar-top"><span class="bar-name">Te deben en total</span><span class="bar-amt">${money(owed)}</span></div>` : ''}
+    </div>`;
+}
+
+function debtCard(d, i) {
+  const paid = paidOf(d.id), rem = remainingOf(d);
+  const sub = rem > 0
+    ? (d.cuota ? `Cuota ${money(d.cuota)}${d.day ? ` · día ${d.day}` : ''}` : '')
+    : 'Pagada';
+  return `
+    <button class="debt" data-id="${d.id}">
+      <div class="debt-top"><span class="debt-name">${esc(d.name)}</span><span class="mask"><span class="mask-in debt-rem">${money(rem)}</span></span></div>
+      <div class="track"><div class="fill${d.dir === 'medeben' ? ' in' : ''}" data-w="${pctOf(d)}" style="--d:${160 + i * 50}ms"></div></div>
+      <div class="debt-sub"><span>${d.dir === 'debo' ? 'Pagado' : 'Recibido'} ${money(paid)} de ${money(d.total)}</span><span>${sub}</span></div>
+    </button>`;
+}
+
+function renderDebts() {
+  const box = $('#debts');
+  const open = db.debts.filter(d => remainingOf(d) > 0);
+  const closed = db.debts.filter(d => remainingOf(d) <= 0);
+  const total = dir => open.filter(d => d.dir === dir).reduce((s, d) => s + remainingOf(d), 0);
+  let i = 0;
+  const section = (list, title) => list.length
+    ? `<h2 class="section-title">${title}</h2><div class="debt-list">${list.map(d => debtCard(d, i++)).join('')}</div>` : '';
+  box.innerHTML = `
+    <div class="kpis">
+      <div class="kpi"><span class="kpi-label">Debes</span><span class="mask"><span class="mask-in">${money(total('debo'))}</span></span></div>
+      <div class="kpi"><span class="kpi-label">Te deben</span><span class="mask"><span class="mask-in in">${money(total('medeben'))}</span></span></div>
+    </div>
+    <button class="btn primary block" id="debt-new">Nueva deuda</button>
+    ${db.debts.length ? '' : '<p class="empty">Aún no tienes deudas registradas. Agrega lo que debes o lo que te deben, y registra los abonos a medida que pagas.</p>'}
+    ${section(open.filter(d => d.dir === 'debo'), 'Lo que debes')}
+    ${section(open.filter(d => d.dir === 'medeben'), 'Lo que te deben')}
+    ${section(closed, 'Pagadas')}`;
+  // Cadena: cifras con máscara y luego las barras de avance.
+  $$('.mask-in', box).forEach((el, k) => reveal(el, null, Math.min(k, 8) * 50));
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    $$('.fill', box).forEach(f => (f.style.transform = `scaleX(${f.dataset.w})`));
+  }));
+  if (debtFocus) {
+    const el = box.querySelector(`.debt[data-id="${debtFocus}"]`);
+    if (el) { el.scrollIntoView({ block: 'center', behavior: reduceMotion.matches ? 'auto' : 'smooth' }); el.classList.add('flash'); }
+    debtFocus = null;
+  }
+}
+$('#debts').addEventListener('click', e => {
+  if (e.target.closest('#debt-new')) return openDebtForm();
+  const c = e.target.closest('.debt');
+  if (c) openDebt(c.dataset.id);
+});
+
+/* ---------- Formulario: nueva / editar deuda ---------- */
+function openDebtForm(id) {
+  const d = id ? db.debts.find(x => x.id === id) : null;
+  const dir = d ? d.dir : 'debo';
+  const sh = $('#dsheet');
+  sh.innerHTML = `
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <h2>${d ? 'Editar deuda' : 'Nueva deuda'}</h2>
+    <div class="seg small" id="df-seg" data-v="${dir}">
+      <button class="seg-btn${dir === 'debo' ? ' is-on' : ''}" data-dir="debo">Yo debo</button>
+      <button class="seg-btn${dir === 'medeben' ? ' is-on' : ''}" data-dir="medeben">Me deben</button>
+      <span class="seg-thumb" aria-hidden="true"></span>
+    </div>
+    <div class="group">
+      <label class="row"><span id="df-name-l">${dir === 'debo' ? 'A quién' : 'Quién'}</span><input id="df-name" type="text" maxlength="40" placeholder="Ej: Tarjeta, Banco, Juan" autocomplete="off" value="${d ? esc(d.name) : ''}"></label>
+      <label class="row"><span>Monto total</span><input id="df-total" type="text" inputmode="decimal" autocomplete="off" value="${d ? plainNum(d.total) : ''}"></label>
+      <label class="row"><span>Cuota mensual</span><input id="df-cuota" type="text" inputmode="decimal" placeholder="Opcional" autocomplete="off" value="${d && d.cuota ? plainNum(d.cuota) : ''}"></label>
+      <label class="row"><span>Día de pago</span><input id="df-day" type="text" inputmode="numeric" placeholder="Opcional" maxlength="2" autocomplete="off" value="${d && d.day ? d.day : ''}"></label>
+      <label class="row"><span>Nota</span><input id="df-note" type="text" maxlength="80" autocomplete="off" value="${d && d.note ? esc(d.note) : ''}"></label>
+    </div>
+    <div class="sheet-actions${d ? '' : ' two'}">
+      ${d ? '<button class="btn ghost danger" id="df-del">Eliminar</button>' : ''}
+      <button class="btn ghost" id="df-cancel">Cancelar</button>
+      <button class="btn primary" id="df-save">Guardar</button>
+    </div>`;
+  let curDir = dir;
+  $('#df-seg').onclick = e => {
+    const b = e.target.closest('.seg-btn');
+    if (!b) return;
+    curDir = b.dataset.dir;
+    $('#df-seg').dataset.v = curDir;
+    $$('.seg-btn', $('#df-seg')).forEach(x => x.classList.toggle('is-on', x === b));
+    $('#df-name-l').textContent = curDir === 'debo' ? 'A quién' : 'Quién';
+  };
+  $('#df-cancel').onclick = () => (d ? openDebt(d.id, true) : hideSheet());
+  $('#df-save').onclick = () => {
+    const name = $('#df-name').value.trim();
+    const total = parseAmount($('#df-total').value);
+    const cuota = $('#df-cuota').value.trim() ? parseAmount($('#df-cuota').value) : 0;
+    const day = parseInt($('#df-day').value, 10) || 0;
+    if (!name) { $('#df-name').focus(); toast('Escribe a quién corresponde la deuda'); return; }
+    if (!(total > 0)) { $('#df-total').focus(); toast('Escribe el monto total'); return; }
+    if (!(cuota >= 0)) { $('#df-cuota').focus(); toast('Cuota no válida'); return; }
+    if (day < 0 || day > 31) { $('#df-day').focus(); toast('El día debe estar entre 1 y 31'); return; }
+    const data = { dir: curDir, name, total, cuota, day, note: $('#df-note').value.trim() };
+    let target;
+    if (d) { Object.assign(d, data); target = d; }
+    else { target = { id: uid(), ts: Date.now(), ...data }; db.debts.push(target); }
+    save();
+    debtFocus = target.id;
+    renderDebts();
+    if (d) openDebt(d.id, true); else hideSheet();
+    toast(d ? 'Deuda actualizada' : 'Deuda agregada');
+  };
+  if (d) $('#df-del').onclick = () => {
+    const n = db.payments.filter(p => p.debtId === d.id).length;
+    if (!confirm(`¿Eliminar "${d.name}"${n ? ` y sus ${n} abonos` : ''}? Los movimientos que ya están en el historial se conservan.`)) return;
+    db.debts = db.debts.filter(x => x.id !== d.id);
+    db.payments = db.payments.filter(p => p.debtId !== d.id);
+    db.tx.forEach(t => { if (t.debtId === d.id) delete t.debtId; });
+    save();
+    hideSheet();
+    renderDebts();
+    toast('Deuda eliminada');
+  };
+  if (openSheetEl !== sh) showSheet(sh);
+  if (!d) setTimeout(() => $('#df-name').focus(), 350);
+}
+
+/* ---------- Detalle: avance y abonos ---------- */
+function openDebt(id, keepOpen = false, fromPct = null) {
+  const d = db.debts.find(x => x.id === id);
+  if (!d) return;
+  const debo = d.dir === 'debo';
+  const rem = remainingOf(d), paid = paidOf(d.id);
+  const pays = db.payments.filter(p => p.debtId === id).sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
+  const sh = $('#dsheet');
+  sh.innerHTML = `
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <h2>${esc(d.name)}</h2>
+    <div class="debt-hero">
+      <span class="kpi-label">${rem > 0 ? (debo ? 'Te falta pagar' : 'Te falta recibir') : (debo ? 'Deuda pagada' : 'Ya te pagaron todo')}</span>
+      <span class="mask"><span class="mask-in" id="dd-rem">${money(rem)}</span></span>
+      <div class="track"><div class="fill${debo ? '' : ' in'}" id="dd-fill"></div></div>
+      <div class="debt-sub"><span>${debo ? 'Pagado' : 'Recibido'} ${money(paid)} de ${money(d.total)}</span><span>${d.cuota ? `Cuota ${money(d.cuota)}${d.day ? ` · día ${d.day}` : ''}` : ''}</span></div>
+      ${d.note ? `<div class="debt-sub">${esc(d.note)}</div>` : ''}
+    </div>
+    ${rem > 0 ? `
+    <div class="group">
+      <label class="row"><span>Abono</span><input id="dp-amount" type="text" inputmode="decimal" autocomplete="off" placeholder="Monto" value="${d.cuota ? plainNum(Math.min(d.cuota, rem)) : ''}"></label>
+      <label class="row"><span>Fecha</span><input id="dp-date" type="date" value="${isoDate()}"></label>
+      <label class="row"><span>Contar como ${debo ? 'gasto' : 'ingreso'} del mes</span><input id="dp-count" type="checkbox" class="switch" checked></label>
+    </div>
+    <p class="help" id="dp-help"></p>
+    <button class="btn primary block" id="dp-add">Registrar abono</button>` : ''}
+    <h3 class="group-title">Abonos</h3>
+    <div class="group">
+      ${pays.length ? pays.map(p => `
+        <div class="pay-row">
+          <span class="d">${dayLabel(p.date)}<small>${p.txId ? `En historial como ${debo ? 'gasto' : 'ingreso'}` : 'Solo en la deuda'}</small></span>
+          <span class="a">${money(p.amount)}</span>
+          <button class="cat-del" data-pay="${p.id}" aria-label="Eliminar abono">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          </button>
+        </div>`).join('') : '<p class="empty">Todavía no hay abonos.</p>'}
+    </div>
+    <div class="sheet-actions two">
+      <button class="btn ghost" id="dd-edit">Editar deuda</button>
+      <button class="btn ghost" id="dd-close">Cerrar</button>
+    </div>`;
+
+  const helpTxt = () => {
+    const c = $('#dp-count');
+    if (!c) return;
+    $('#dp-help').textContent = c.checked
+      ? `El abono también se registra en tu historial como ${debo ? 'gasto' : 'ingreso'} (“${DEBT_CAT[d.dir]}”).`
+      : `El abono solo baja el saldo de la deuda. Útil si ya registraste esas compras como gastos, por ejemplo con una tarjeta de crédito.`;
+  };
+  helpTxt();
+  if ($('#dp-count')) $('#dp-count').onchange = helpTxt;
+
+  // La barra crece desde el avance anterior hasta el nuevo; la cifra se revela con máscara.
+  const fill = $('#dd-fill');
+  const to = pctOf(d);
+  fill.style.transition = 'none';
+  fill.style.transform = `scaleX(${fromPct != null ? fromPct : 0})`;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    fill.style.transition = '';
+    fill.style.setProperty('--d', fromPct != null ? '120ms' : '200ms');
+    fill.style.transform = `scaleX(${to})`;
+  }));
+  reveal($('#dd-rem'), null, fromPct != null ? 0 : 80);
+
+  $('#dd-close').onclick = () => { debtFocus = d.id; hideSheet(); renderDebts(); };
+  $('#dd-edit').onclick = () => openDebtForm(d.id);
+
+  if ($('#dp-add')) $('#dp-add').onclick = () => {
+    const amount = parseAmount($('#dp-amount').value);
+    if (!(amount > 0)) { $('#dp-amount').focus(); toast('Escribe el monto del abono'); return; }
+    if (amount > rem + 0.005 && !confirm(`El abono (${money(amount)}) es mayor que lo que falta (${money(rem)}). ¿Registrarlo igual?`)) return;
+    const date = $('#dp-date').value || isoDate();
+    const before = pctOf(d);
+    const pay = { id: uid(), debtId: d.id, amount, date, txId: null, ts: Date.now() };
+    if ($('#dp-count').checked) {
+      const tx = { id: uid(), type: debo ? 'gasto' : 'ingreso', amount, cat: DEBT_CAT[d.dir], note: `Abono · ${d.name}`, date, ant: false, ts: Date.now(), debtId: d.id };
+      db.tx.push(tx);
+      pay.txId = tx.id;
+    }
+    db.payments.push(pay);
+    save();
+    renderHead();
+    debtFocus = d.id;
+    renderDebts();
+    openDebt(d.id, true, before);
+    toast(remainingOf(d) <= 0 ? (debo ? '¡Deuda pagada!' : '¡Te pagaron todo!') : `Abono registrado: ${money(amount)}`);
+  };
+
+  sh.onclick = e => {
+    const b = e.target.closest('[data-pay]');
+    if (!b) return;
+    const p = db.payments.find(x => x.id === b.dataset.pay);
+    if (!p) return;
+    const before = pctOf(d);
+    db.payments = db.payments.filter(x => x !== p);
+    const txIdx = p.txId ? db.tx.findIndex(t => t.id === p.txId) : -1;
+    const tx = txIdx > -1 ? db.tx.splice(txIdx, 1)[0] : null;
+    save();
+    renderHead(); renderDebts();
+    openDebt(d.id, true, before);
+    toast(tx ? 'Abono y movimiento eliminados' : 'Abono eliminado', 'Deshacer', () => {
+      db.payments.push(p);
+      if (tx) db.tx.push(tx);
+      save(); renderHead(); renderDebts();
+      if (openSheetEl === sh) openDebt(d.id, true, pctOf(d) - p.amount / d.total);
+    });
+  };
+
+  if (!keepOpen || openSheetEl !== sh) showSheet(sh);
 }
 
 /* =========================================================

@@ -67,7 +67,7 @@
 
   <!-- MOVIMIENTOS -->
   <section class="screen" id="screen-list" data-screen="list" aria-label="Movimientos">
-    <h1 class="screen-title"><span class="mask"><span class="mask-in">Movimientos</span></span></h1>
+    <h1 class="screen-title"><span class="mask"><span class="mask-in">Historial</span></span></h1>
     <div class="months" data-months></div>
     <div class="filters" id="filters">
       <button class="chip is-on" data-f="all">Todos</button>
@@ -83,6 +83,12 @@
     <h1 class="screen-title"><span class="mask"><span class="mask-in">Resumen</span></span></h1>
     <div class="months" data-months></div>
     <div id="summary"></div>
+  </section>
+
+  <!-- DEUDAS -->
+  <section class="screen" id="screen-debt" data-screen="debt" aria-label="Deudas">
+    <h1 class="screen-title"><span class="mask"><span class="mask-in">Deudas</span></span></h1>
+    <div id="debts"></div>
   </section>
 
   <!-- AJUSTES -->
@@ -145,13 +151,14 @@
     <div class="group">
       <button class="row action danger" id="wipe">Borrar todos los datos</button>
     </div>
-    <p class="help version">Mis gastos · v1</p>
+    <p class="help version">Mis gastos · v2</p>
   </section>
 
   <nav class="tabs" id="tabs" aria-label="Secciones">
     <button class="tab is-on" data-go="add">Registrar</button>
-    <button class="tab" data-go="list">Movimientos</button>
+    <button class="tab" data-go="list">Historial</button>
     <button class="tab" data-go="sum">Resumen</button>
+    <button class="tab" data-go="debt">Deudas</button>
     <button class="tab" data-go="set">Ajustes</button>
     <span class="tab-ind" aria-hidden="true"></span>
   </nav>
@@ -178,6 +185,9 @@
     <button class="btn primary" id="ed-save">Guardar</button>
   </div>
 </div>
+
+<!-- Hoja de deudas (contenido dinámico) -->
+<div class="sheet" id="dsheet" role="dialog" aria-modal="true" hidden></div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
