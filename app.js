@@ -1536,7 +1536,7 @@ function maybeNudge(delay = 1500) {
   clearTimeout(nudgeTimer);
   nudgeTimer = setTimeout(() => {
     const n = $('#nudge');
-    if (!n.hidden || openSheetEl || !backupDue()) return;
+    if (!n.hidden || !$('#update').hidden || openSheetEl || !backupDue()) return;
     const s = db.settings;
     $('#nudge-s').textContent = s.lastBackup
       ? `Tu último respaldo fue ${agoText(s.lastBackup)}. Guárdalo en Archivos o iCloud por si cambias o pierdes el teléfono.`
@@ -1657,6 +1657,39 @@ renderHead(true);
 checkAchievements(900);
 maybeNudge(1800);
 
+/* ---------- Aviso de versión nueva ---------- */
+// El service worker nuevo se instala en segundo plano y toma el control; si ya había uno
+// (no es la primera instalación), se avisa para recargar y ver la versión nueva.
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  const hadController = !!navigator.serviceWorker.controller;
+  let reg = null, lastCheck = Date.now();
+  navigator.serviceWorker.register('sw.js').then(r => (reg = r)).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController) showUpdate();
+  });
+  // En iPhone la app puede quedar abierta días: al volver a ella, buscar actualizaciones.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && reg && Date.now() - lastCheck > 60 * 1000) {
+      lastCheck = Date.now();
+      reg.update().catch(() => {});
+    }
+  });
 }
+function showUpdate() {
+  const u = $('#update');
+  if (!u.hidden) return;
+  if (!$('#nudge').hidden) hideNudge();
+  clearTimeout(nudgeTimer);
+  u.hidden = false;
+  document.body.classList.add('nudge-on');
+  void u.offsetWidth;
+  u.classList.add('is-on');
+  reveal($('.nudge-t .mask-in', u), null, 160);
+}
+$('#update-go').addEventListener('click', () => location.reload());
+$('#update-later').addEventListener('click', () => {
+  const u = $('#update');
+  u.classList.remove('is-on');
+  document.body.classList.remove('nudge-on');
+  setTimeout(() => (u.hidden = true), reduceMotion.matches ? 0 : 260);
+});

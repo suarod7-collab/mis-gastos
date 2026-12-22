@@ -180,7 +180,7 @@
     <div class="group">
       <button class="row action danger" id="wipe">Borrar todos los datos</button>
     </div>
-    <p class="help version">Mis gastos · v4</p>
+    <p class="help version">Mis gastos · v5</p>
   </section>
 
   <nav class="tabs" id="tabs" aria-label="Secciones">
@@ -235,6 +235,16 @@
   <div class="nudge-actions">
     <button class="btn ghost" id="nudge-later">Ahora no</button>
     <button class="btn primary" id="nudge-go">Respaldar</button>
+  </div>
+</div>
+
+<!-- Aviso de versión nueva -->
+<div class="nudge" id="update" role="dialog" aria-labelledby="update-t" hidden>
+  <span class="nudge-t" id="update-t"><span class="mask"><span class="mask-in">Hay una versión nueva</span></span></span>
+  <span class="nudge-s">Ya se descargó. Toca Actualizar para empezar a usarla. Tus datos no se tocan.</span>
+  <div class="nudge-actions">
+    <button class="btn ghost" id="update-later">Después</button>
+    <button class="btn primary" id="update-go">Actualizar</button>
   </div>
 </div>
 

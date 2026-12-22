@@ -1,5 +1,5 @@
 // Cambia VERSION cada vez que publiques cambios, para que los teléfonos descarguen la nueva versión.
-const VERSION = 'misgastos-v4';
+const VERSION = 'misgastos-v5';
 const FILES = [
   './',
   './index.html',
@@ -12,7 +12,8 @@ const FILES = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // cache: 'reload' evita guardar copias viejas que el navegador tenga en su caché HTTP.
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
