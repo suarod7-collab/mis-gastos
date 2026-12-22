@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mis gastos</title>
+<meta name="description" content="Registro personal de gastos e ingresos. Los datos se guardan solo en este dispositivo.">
+<meta name="theme-color" content="#F3F2EE" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121211" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Gastos">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app" id="app">
+
+  <!-- REGISTRAR -->
+  <section class="screen is-active" id="screen-add" data-screen="add" aria-label="Registrar">
+    <header class="add-head">
+      <div class="month-stat">
+        <span class="stat-label">Gastado este mes</span>
+        <span class="mask"><span class="mask-in" id="head-spent">—</span></span>
+      </div>
+      <div class="month-stat right">
+        <span class="stat-label">Saldo</span>
+        <span class="mask"><span class="mask-in" id="head-balance">—</span></span>
+      </div>
+    </header>
+
+    <div class="seg" role="tablist" id="type-seg">
+      <button role="tab" class="seg-btn is-on" data-type="gasto" aria-selected="true">Gasto</button>
+      <button role="tab" class="seg-btn" data-type="ingreso" aria-selected="false">Ingreso</button>
+      <span class="seg-thumb" aria-hidden="true"></span>
+    </div>
+
+    <div class="amount-wrap">
+      <div class="amount" id="amount" aria-live="polite">
+        <span class="amount-sym" id="amount-sym">$</span><span id="amount-val">0</span>
+      </div>
+      <button class="ant-chip" id="ant-chip" aria-pressed="false" hidden>Hormiga</button>
+    </div>
+
+    <div class="cats" id="cats" role="listbox" aria-label="Categoría"></div>
+
+    <div class="meta-row">
+      <input class="note" id="note" type="text" placeholder="Nota (opcional)" maxlength="80" autocomplete="off" enterkeyhint="done">
+      <input class="date" id="date" type="date" aria-label="Fecha">
+    </div>
+
+    <div class="keypad" id="keypad">
+      <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+      <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+      <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+      <button data-k="." id="key-dec" aria-label="Decimal">,</button><button data-k="0">0</button>
+      <button data-k="back" aria-label="Borrar (mantén para borrar todo)">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M9 6h11v12H9l-6-6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12.5 9.5l5 5m0-5l-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+
+    <button class="save" id="save" disabled>Guardar</button>
+  </section>
+
+  <!-- MOVIMIENTOS -->
+  <section class="screen" id="screen-list" data-screen="list" aria-label="Movimientos">
+    <h1 class="screen-title"><span class="mask"><span class="mask-in">Movimientos</span></span></h1>
+    <div class="months" data-months></div>
+    <div class="filters" id="filters">
+      <button class="chip is-on" data-f="all">Todos</button>
+      <button class="chip" data-f="gasto">Gastos</button>
+      <button class="chip" data-f="ingreso">Ingresos</button>
+      <button class="chip" data-f="hormiga">Hormiga</button>
+    </div>
+    <div class="list" id="list"></div>
+  </section>
+
+  <!-- RESUMEN -->
+  <section class="screen" id="screen-sum" data-screen="sum" aria-label="Resumen">
+    <h1 class="screen-title"><span class="mask"><span class="mask-in">Resumen</span></span></h1>
+    <div class="months" data-months></div>
+    <div id="summary"></div>
+  </section>
+
+  <!-- AJUSTES -->
+  <section class="screen" id="screen-set" data-screen="set" aria-label="Ajustes">
+    <h1 class="screen-title"><span class="mask"><span class="mask-in">Ajustes</span></span></h1>
+
+    <div class="install-hint" id="install-hint" hidden>
+      Para usarla como app: en Safari toca <b>Compartir</b> y luego <b>Agregar a inicio</b>.
+    </div>
+
+    <h2 class="group-title">Dinero</h2>
+    <div class="group">
+      <label class="row"><span>Moneda</span>
+        <select id="set-currency">
+          <option value="COP">COP · Peso colombiano</option>
+          <option value="USD">USD · Dólar</option>
+          <option value="EUR">EUR · Euro</option>
+          <option value="MXN">MXN · Peso mexicano</option>
+          <option value="ARS">ARS · Peso argentino</option>
+          <option value="CLP">CLP · Peso chileno</option>
+          <option value="PEN">PEN · Sol</option>
+          <option value="GBP">GBP · Libra</option>
+        </select>
+      </label>
+      <label class="row"><span>Decimales</span>
+        <select id="set-decimals">
+          <option value="2">Con decimales</option>
+          <option value="0">Sin decimales</option>
+        </select>
+      </label>
+      <label class="row"><span>Formato de números</span>
+        <select id="set-numfmt">
+          <option value="co">Colombia · 12.500,50</option>
+          <option value="us">EE. UU. · 12,500.50</option>
+        </select>
+      </label>
+      <label class="row"><span>Tope gasto hormiga</span>
+        <input id="set-ant" type="text" inputmode="decimal" autocomplete="off">
+      </label>
+      <label class="row"><span>Presupuesto mensual</span>
+        <input id="set-budget" type="text" inputmode="decimal" placeholder="Sin tope" autocomplete="off">
+      </label>
+    </div>
+    <p class="help">Un gasto igual o menor al tope se marca como hormiga. Puedes cambiarlo a mano al registrarlo.</p>
+
+    <h2 class="group-title">Categorías de gasto</h2>
+    <div class="group" id="cats-gasto"></div>
+    <h2 class="group-title">Categorías de ingreso</h2>
+    <div class="group" id="cats-ingreso"></div>
+
+    <h2 class="group-title">Respaldo</h2>
+    <div class="group">
+      <button class="row action" id="exp-csv">Exportar movimientos (CSV)</button>
+      <button class="row action" id="exp-json">Exportar respaldo completo</button>
+      <button class="row action" id="imp">Importar respaldo o CSV</button>
+      <input type="file" id="imp-file" accept=".json,.csv,application/json,text/csv" hidden>
+    </div>
+    <p class="help" id="storage-note">Tus datos se guardan solo en este dispositivo. Nada se envía a internet. Si borras la app de la pantalla de inicio, se borran los datos: exporta un respaldo de vez en cuando.</p>
+
+    <div class="group">
+      <button class="row action danger" id="wipe">Borrar todos los datos</button>
+    </div>
+    <p class="help version">Mis gastos · v1</p>
+  </section>
+
+  <nav class="tabs" id="tabs" aria-label="Secciones">
+    <button class="tab is-on" data-go="add">Registrar</button>
+    <button class="tab" data-go="list">Movimientos</button>
+    <button class="tab" data-go="sum">Resumen</button>
+    <button class="tab" data-go="set">Ajustes</button>
+    <span class="tab-ind" aria-hidden="true"></span>
+  </nav>
+</div>
+
+<!-- Hoja de edición -->
+<div class="sheet-back" id="sheet-back" hidden></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+  <div class="sheet-grip" aria-hidden="true"></div>
+  <h2 id="sheet-title">Editar movimiento</h2>
+  <div class="seg small" id="ed-seg">
+    <button class="seg-btn" data-type="gasto">Gasto</button>
+    <button class="seg-btn" data-type="ingreso">Ingreso</button>
+    <span class="seg-thumb" aria-hidden="true"></span>
+  </div>
+  <label class="row"><span>Monto</span><input id="ed-amount" type="text" inputmode="decimal" autocomplete="off"></label>
+  <label class="row"><span>Categoría</span><select id="ed-cat"></select></label>
+  <label class="row"><span>Nota</span><input id="ed-note" type="text" maxlength="80" autocomplete="off"></label>
+  <label class="row"><span>Fecha</span><input id="ed-date" type="date"></label>
+  <label class="row" id="ed-ant-row"><span>Gasto hormiga</span><input id="ed-ant" type="checkbox" class="switch"></label>
+  <div class="sheet-actions">
+    <button class="btn ghost danger" id="ed-del">Eliminar</button>
+    <button class="btn ghost" id="ed-cancel">Cancelar</button>
+    <button class="btn primary" id="ed-save">Guardar</button>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
